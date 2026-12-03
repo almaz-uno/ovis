@@ -87,8 +87,8 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
     let alive = true;
     // one timer, set as each read starts, so a read that never settles does not stop the next ones
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // reads may overlap on a slow link: only the newest one's answer is shown
-    let asked = 0;
+    // reads may overlap on a slow link: an answer is shown unless a newer read has answered already
+    let asked = 0, shown = 0;
     // the PC said its browser is turned off: asked again only once a minute
     let off = false;
     const wait = () => {
@@ -117,7 +117,8 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
       // a read that did not reach the PC keeps what is shown; only the PC's answer (none, or a list) changes it
       void Promise.all([get("browser/tabs", serverBrowserTabs), get("browser/results", serverBrowserResults)])
         .then(([tabs, results]) => {
-          if (!alive || ask !== asked) return;
+          if (!alive || ask < shown) return;
+          shown = ask;
           const wasOff = off;
           if (tabs === NO_SERVER_BROWSER || results === NO_SERVER_BROWSER) {
             off = true;

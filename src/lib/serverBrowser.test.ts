@@ -133,6 +133,17 @@ test("a read that never settles does not stop the next ones", async () => {
   expect(calls).toBe(4);
 });
 
+test("a read slower than the poll is still shown", async () => {
+  setTransport({
+    ...savedTransport,
+    fetch: (input) => new Promise<Response>((resolve) => { setTimeout(() => resolve(answer(String(input))), SERVER_BROWSER_POLL_MS * 1.5); }),
+  });
+
+  await render();
+  await advance(SERVER_BROWSER_POLL_MS * 1.5);
+  expect(page.one("output").textContent).toBe("1");
+});
+
 test("an older read answering last does not replace the newer one's tabs", async () => {
   const pending: ((response: Response) => void)[] = [];
   let on = false;
