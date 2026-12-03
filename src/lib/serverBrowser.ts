@@ -7,6 +7,7 @@ import { machinePath } from "../../shared/machines.ts";
 import { apiFetch } from "./api-request-id.ts";
 import { useHostsBrowser } from "./desktopBrowser.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
+import { useSettings } from "./settings.ts";
 import type { ChromeDownloadState } from "../../shared/protocol.ts";
 
 const SERVER_BROWSER_CHROME = "/api/browser/chrome";
@@ -79,22 +80,26 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
   const hosts = useHostsBrowser(candidate, sessions);
   const machineId = hosts ? candidate : null;
   const [state, setState] = useState<ServerBrowserState | null>(null);
+  const readNow = useRef<(() => void) | null>(null);
   useEffect(() => {
     setState(null);
     if (machineId === null) return;
     let alive = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = (delay: number) => {
-      if (!alive) return;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(read, delay);
+    // one timer, set as each read starts, so a read that never settles does not stop the next ones
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // reads may overlap on a slow link: only the newest one's answer is shown
+    let asked = 0;
+    // the PC said its browser is turned off: asked again only once a minute
+    let off = false;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(read, off ? SERVER_BROWSER_DISABLED_POLL_MS : SERVER_BROWSER_POLL_MS);
     };
     const read = () => {
-      if (!alive) return;
-      if (document.visibilityState === "hidden") {
-        if (timer !== null) { clearTimeout(timer); timer = null; }
-        return;
-      }
+      clearTimeout(timer);
+      if (!alive || document.visibilityState === "hidden") return;
+      const ask = ++asked;
+      wait();
       const get = <T,>(path: string, parse: (value: unknown) => T | null) => apiFetch(machinePath(machineId, path), { cache: "no-store" })
         .then(async (answer): Promise<T | null | typeof NO_SERVER_BROWSER> => {
           if (answer.ok) return parse(await answer.json());
@@ -112,20 +117,30 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
       // a read that did not reach the PC keeps what is shown; only the PC's answer (none, or a list) changes it
       void Promise.all([get("browser/tabs", serverBrowserTabs), get("browser/results", serverBrowserResults)])
         .then(([tabs, results]) => {
-          if (!alive) return;
+          if (!alive || ask !== asked) return;
+          const wasOff = off;
           if (tabs === NO_SERVER_BROWSER || results === NO_SERVER_BROWSER) {
+            off = true;
             setState(null);
-            schedule(SERVER_BROWSER_DISABLED_POLL_MS);
-            return;
+          } else {
+            off = false;
+            setState(tabs === null ? null : { tabs, results: results ?? [] });
           }
-          setState(tabs === null ? null : { tabs, results: results ?? [] });
-          schedule(SERVER_BROWSER_POLL_MS);
-        }, () => { schedule(SERVER_BROWSER_POLL_MS); });
+          if (off !== wasOff) wait();
+        }, () => {});
     };
+    readNow.current = read;
     read();
     document.addEventListener("visibilitychange", read);
-    return () => { alive = false; if (timer !== null) clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
+    return () => { alive = false; readNow.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
   }, [machineId]);
+  // the browser turned on here is asked for at once, not after the slower wait of one turned off
+  const { settings: { builtInBrowser } } = useSettings();
+  const wasOn = useRef(builtInBrowser);
+  useEffect(() => {
+    if (builtInBrowser && !wasOn.current) readNow.current?.();
+    wasOn.current = builtInBrowser;
+  }, [builtInBrowser]);
   return state;
 }
 

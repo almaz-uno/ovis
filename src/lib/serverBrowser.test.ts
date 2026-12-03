@@ -8,6 +8,7 @@ import {
   serverBrowserPicture,
   useServerBrowserTabs,
 } from "./serverBrowser.ts";
+import { SettingsProvider, useSettings } from "./settings.ts";
 import { getTransport, setTransport } from "./transport.ts";
 
 let page: Page;
@@ -39,10 +40,16 @@ function hostingSessions(machineId: string): MachineSessionRegistry {
   } as unknown as MachineSessionRegistry;
 }
 
+let turnOn: (() => void) | null = null;
+
 function Harness({ machineId, sessions }: { machineId: string; sessions: MachineSessionRegistry }) {
   const state = useServerBrowserTabs(machineId, sessions);
+  const { update } = useSettings();
+  turnOn = () => update({ builtInBrowser: true });
   return createElement("output", null, state === null ? "none" : String(state.tabs.length));
 }
+
+const render = () => page.render(createElement(SettingsProvider, null, createElement(Harness, { machineId: "p620", sessions: hostingSessions("p620") })));
 
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
@@ -52,6 +59,17 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+async function advance(ms: number): Promise<void> {
+  await act(async () => { jest.advanceTimersByTime(ms); });
+  await flushMicrotasks();
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const turnedOff = () => json(404, { error: { code: "no_server_browser", message: "This PC runs no browser of its own" } });
+const answer = (path: string) => path.endsWith("browser/tabs")
+  ? json(200, { tabs: [{ id: "t1", title: "Docs", address: "https://example.com/" }] })
+  : json(200, { results: [] });
+
 test("drains 404 no_server_browser bodies and backs off polling to SERVER_BROWSER_DISABLED_POLL_MS", async () => {
   const responses: Response[] = [];
   const requested: string[] = [];
@@ -59,30 +77,23 @@ test("drains 404 no_server_browser bodies and backs off polling to SERVER_BROWSE
     ...savedTransport,
     fetch: async (input) => {
       requested.push(String(input));
-      const response = new Response(
-        JSON.stringify({ error: { code: "no_server_browser", message: "This PC runs no browser of its own" } }),
-        { status: 404, headers: { "content-type": "application/json" } },
-      );
+      const response = turnedOff();
       responses.push(response);
       return response;
     },
   });
 
-  await page.render(createElement(Harness, { machineId: "p620", sessions: hostingSessions("p620") }));
+  await render();
   await flushMicrotasks();
 
   expect(requested).toHaveLength(2);
   expect(responses.every((response) => response.bodyUsed)).toBe(true);
   expect(page.one("output").textContent).toBe("none");
 
-  // Still backed off well past the normal 4 s poll interval.
-  await act(async () => { jest.advanceTimersByTime(SERVER_BROWSER_POLL_MS * 5); });
-  await flushMicrotasks();
+  await advance(SERVER_BROWSER_DISABLED_POLL_MS - 1);
   expect(requested).toHaveLength(2);
 
-  // Polls again once SERVER_BROWSER_DISABLED_POLL_MS has elapsed.
-  await act(async () => { jest.advanceTimersByTime(SERVER_BROWSER_DISABLED_POLL_MS); });
-  await flushMicrotasks();
+  await advance(1);
   expect(requested).toHaveLength(4);
   expect(responses.every((response) => response.bodyUsed)).toBe(true);
 });
@@ -100,15 +111,72 @@ test("drains non-JSON error response bodies and keeps polling at SERVER_BROWSER_
     },
   });
 
-  await page.render(createElement(Harness, { machineId: "p620", sessions: hostingSessions("p620") }));
+  await render();
   await flushMicrotasks();
   expect(calls).toBe(2);
   expect(responses.every((response) => response.bodyUsed)).toBe(true);
 
-  await act(async () => { jest.advanceTimersByTime(SERVER_BROWSER_POLL_MS); });
-  await flushMicrotasks();
+  await advance(SERVER_BROWSER_POLL_MS);
   expect(calls).toBe(4);
   expect(responses.every((response) => response.bodyUsed)).toBe(true);
+});
+
+test("a read that never settles does not stop the next ones", async () => {
+  let calls = 0;
+  setTransport({ ...savedTransport, fetch: () => { calls += 1; return new Promise<Response>(() => {}); } });
+
+  await render();
+  await flushMicrotasks();
+  expect(calls).toBe(2);
+
+  await advance(SERVER_BROWSER_POLL_MS);
+  expect(calls).toBe(4);
+});
+
+test("an older read answering last does not replace the newer one's tabs", async () => {
+  const pending: ((response: Response) => void)[] = [];
+  let on = false;
+  setTransport({
+    ...savedTransport,
+    fetch: (input) => on ? Promise.resolve(answer(String(input))) : new Promise<Response>((resolve) => { pending.push(resolve); }),
+  });
+
+  await render();
+  await flushMicrotasks();
+  expect(pending).toHaveLength(2);
+
+  // the browser was turned on meanwhile: the next read lists its tab
+  on = true;
+  await advance(SERVER_BROWSER_POLL_MS);
+  expect(page.one("output").textContent).toBe("1");
+
+  for (const resolve of pending) resolve(turnedOff());
+  await flushMicrotasks();
+  expect(page.one("output").textContent).toBe("1");
+});
+
+test("turning the browser on in Settings reads its tabs at once instead of after the slower wait", async () => {
+  let on = false;
+  let calls = 0;
+  setTransport({
+    ...savedTransport,
+    fetch: async (input) => { calls += 1; return on ? answer(String(input)) : turnedOff(); },
+  });
+
+  await render();
+  await flushMicrotasks();
+  expect(calls).toBe(2);
+  expect(page.one("output").textContent).toBe("none");
+
+  on = true;
+  await act(async () => { turnOn?.(); });
+  await flushMicrotasks();
+  expect(calls).toBe(4);
+  expect(page.one("output").textContent).toBe("1");
+
+  // and is read every few seconds again from then on
+  await advance(SERVER_BROWSER_POLL_MS);
+  expect(calls).toBe(6);
 });
 
 test("serverBrowserPicture cancels unread bodies on non-OK and non-JPEG responses", async () => {
