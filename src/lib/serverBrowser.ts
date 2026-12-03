@@ -18,6 +18,9 @@ import type { WebSocketLike } from "./transport.ts";
 
 /** how often the tabs and each card's picture are read again while they show */
 export const SERVER_BROWSER_POLL_MS = 4000;
+/** slower poll interval once a PC reports its built-in server browser is turned off */
+export const SERVER_BROWSER_DISABLED_POLL_MS = 60_000;
+const NO_SERVER_BROWSER = Symbol("no_server_browser");
 
 export interface ServerBrowserTab {
   id: string;
@@ -80,18 +83,48 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
     setState(null);
     if (machineId === null) return;
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = (delay: number) => {
+      if (!alive) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(read, delay);
+    };
     const read = () => {
-      if (document.visibilityState === "hidden") return;
+      if (!alive) return;
+      if (document.visibilityState === "hidden") {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        return;
+      }
       const get = <T,>(path: string, parse: (value: unknown) => T | null) => apiFetch(machinePath(machineId, path), { cache: "no-store" })
-        .then(async (answer) => answer.ok ? parse(await answer.json()) : null);
+        .then(async (answer): Promise<T | null | typeof NO_SERVER_BROWSER> => {
+          if (answer.ok) return parse(await answer.json());
+          // Always drain or cancel unread error bodies so Chromium releases the Mojo DataPipe FD.
+          let code: unknown = null;
+          try {
+            const err = await answer.json() as { error?: { code?: unknown } };
+            code = err?.error?.code ?? null;
+          } catch {
+            try { await answer.body?.cancel(); } catch {}
+          }
+          if (answer.status === 404 && code === "no_server_browser") return NO_SERVER_BROWSER;
+          return null;
+        });
       // a read that did not reach the PC keeps what is shown; only the PC's answer (none, or a list) changes it
       void Promise.all([get("browser/tabs", serverBrowserTabs), get("browser/results", serverBrowserResults)])
-        .then(([tabs, results]) => { if (alive) setState(tabs === null ? null : { tabs, results: results ?? [] }); }, () => {});
+        .then(([tabs, results]) => {
+          if (!alive) return;
+          if (tabs === NO_SERVER_BROWSER || results === NO_SERVER_BROWSER) {
+            setState(null);
+            schedule(SERVER_BROWSER_DISABLED_POLL_MS);
+            return;
+          }
+          setState(tabs === null ? null : { tabs, results: results ?? [] });
+          schedule(SERVER_BROWSER_POLL_MS);
+        }, () => { schedule(SERVER_BROWSER_POLL_MS); });
     };
     read();
-    const timer = setInterval(read, SERVER_BROWSER_POLL_MS);
     document.addEventListener("visibilitychange", read);
-    return () => { alive = false; clearInterval(timer); document.removeEventListener("visibilitychange", read); };
+    return () => { alive = false; if (timer !== null) clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
   }, [machineId]);
   return state;
 }
@@ -148,7 +181,7 @@ export function useServerBrowserPanel(machineId: string | null, wide: boolean, s
 export async function serverBrowserPicture(machineId: string, id: string): Promise<string | null> {
   try {
     const answer = await apiFetch(machinePath(machineId, `browser/tabs/${id}/picture`), { cache: "no-store" });
-    if (!answer.ok || answer.headers.get("content-type") !== "image/jpeg") return null;
+    if (!answer.ok || answer.headers.get("content-type") !== "image/jpeg") { void answer.body?.cancel().catch(() => {}); return null; }
     const bytes = new Uint8Array(await answer.arrayBuffer());
     let binary = "";
     for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
