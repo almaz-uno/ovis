@@ -1203,7 +1203,7 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   "/api/herdr/update": () => noStore({ supported: false, phase: "idle", server_version: null, binary_version: null, stale: false, output: null, finished_at: null }),
   "/api/portal": () => noStore(demoPortal()),
   "/api/relay": () => noStore(demoRelayStatus()),
-  // the demo is this PC's own window, with no account join waiting or Tailscale device kept out
+  // the demo is this PC's own window, with no account join waiting or Tailscale device kept out, nor one asking to get back in (server/tailnet-nodes.ts)
   "/api/relay/joins": () => noStore({ joins: [] }),
   "/api/devices/tailnet-nodes": () => noStore({ pending: null, nodes: [] }),
   ...sameRoutes(["/api/portal/start", "/api/portal/stop", "/api/portal/invite"], () => error("portal_unsupported", "The demo opens no public address.", 409)),
@@ -1567,7 +1567,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     const chat = key ? chats.get(key) : undefined;
     const agent = agentOf(paneId);
     if (!chat) return json({ source: "scrollback", turns: [] });
-    const source = AGENT_TRANSCRIPT_SOURCES[agent] ?? "omp-transcript";
+    const source = Object.hasOwn(AGENT_TRANSCRIPT_SOURCES, agent) ? AGENT_TRANSCRIPT_SOURCES[agent]! : "omp-transcript";
     return json({ source, turns: chat.turns, metadata: chat.metadata, cursor: null });
   }
   if (path === "/api/pane/plan") {

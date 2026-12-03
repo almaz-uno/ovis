@@ -887,15 +887,12 @@ function Start-HerdrForOvis {
     $result.Wait = 60
     $result
 }
-# What runs now and what starts herdr again, as install.sh's closing lines say it; $Ovis is the command that runs Ovis
-function Start-OvisPluginAndWait($Herdr, [scriptblock]$CheckStatus, [switch]$IncludePluginLog) {
-    # a herdr started just now starts the app itself (the plugin's startup hook)
+# Starts the plugin's app in herdr (a herdr started just now does it itself) and waits for it: Get-OvisStatus's line
+function Start-OvisPluginAndWait($Herdr, [switch]$IncludePluginLog) {
     if (-not $Herdr.Started) { Run-Tool herdr @('plugin', 'action', 'invoke', "$pluginId.start-windows") | Out-Null }
-    $status = $null
     for ($attempt = 0; $attempt -lt $Herdr.Wait; $attempt++) {
-        $lines = & $CheckStatus
-        $running = $lines | Where-Object { $_ -match '^running ' }
-        if ($running) { return $running }
+        $status = Get-OvisStatus
+        if ($status) { return $status }
         Start-Sleep -Seconds 1
     }
     $why = ''
@@ -910,6 +907,7 @@ function Start-OvisPluginAndWait($Herdr, [scriptblock]$CheckStatus, [switch]$Inc
     throw "The app did not start within $($Herdr.Wait) seconds.$why`nSee: herdr plugin log list"
 }
 
+# What runs now and what starts herdr again, as install.sh's closing lines say it; $Ovis is the command that runs Ovis
 function Write-HerdrLines($Herdr, [string]$Ovis) {
     $signIn = switch ($Herdr.SignIn) {
         'ours' { 'it starts at your sign-in (Ovis in Task Manager''s Startup apps)' }
@@ -1456,7 +1454,7 @@ if (-not $fromSource) {
             $handoffSince = [DateTimeOffset]::UtcNow
             $herdrNow = Start-HerdrForOvis
             if ($herdrNow.Running) {
-                $status = Start-OvisPluginAndWait $herdrNow { Get-OvisStatus } | Select-Object -First 1
+                $status = Start-OvisPluginAndWait $herdrNow
                 $ovisRunning = $true
                 Write-Host $status
                 if ($newInstall -and $status) { Write-Host "Ovis: open $([regex]::Match($status, '^running (\S+)').Groups[1].Value) in your browser and click Install in the address bar" }
@@ -1819,7 +1817,7 @@ try {
     $herdrNow = Start-HerdrForOvis
     if ($leavingCore -and -not $herdrNow.Running) { throw 'herdr is not running, so the source plugin could not start.' }
     if ($herdrNow.Running) {
-        $status = Start-OvisPluginAndWait $herdrNow { Get-OvisStatus } -IncludePluginLog
+        $status = Start-OvisPluginAndWait $herdrNow -IncludePluginLog
     }
 } catch {
     $startFailure = $_

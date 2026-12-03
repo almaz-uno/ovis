@@ -360,13 +360,14 @@ EOF
 # release, and a checkout from before `link`, `tui` or `join` still has them. start and stop stay with
 # the checkout, which starts that release's server and finds it by its own path. Where the release that
 # runs lacks a command too, the launcher says to update.
+# The launcher's own function stays indented: a closing brace in column 0 would end launcher_text for the tests
+# that cut this file's functions out (scripts/install-ovis-command.test.ts).
 launcher_text() {
   printf '%s\n' '#!/bin/sh' "$LAUNCHER_MARK"
   cat <<'EOF'
 # Runs the installed Ovis's command line (scripts/plugin.ts): ovis add, ovis pair, ovis status.
 set -eu
-# the release's compiled server, as install.sh installs it: it needs no Bun. On herdr-core it gets the
-# settings and state dirs its service gives it.
+# the settings and state dirs a herdr-core service gives Ovis, unless already set; the old names' dirs where only they exist
   set_core_dirs() {
     if [ -z "${HERDR_PLUGIN_CONFIG_DIR:-}" ]; then
       HERDR_PLUGIN_CONFIG_DIR="$HOME/.config/ovis"
@@ -379,6 +380,8 @@ set -eu
       export HERDR_PLUGIN_STATE_DIR
     fi
   }
+# the release's compiled server, as install.sh installs it: it needs no Bun. On herdr-core it gets the
+# settings and state dirs its service gives it.
 ovis_home="$HOME/.local/share/ovis"
 if [ -x "$ovis_home/bin/ovis-server" ]; then
   if [ "$(cat "$ovis_home/runtime" 2>/dev/null || true)" = herdr-core ]; then
@@ -1763,6 +1766,8 @@ export_core_settings() {
   export HERDR_PLUGIN_CONFIG_DIR HERDR_PLUGIN_STATE_DIR
 }
 
+# start_plugin_via_herdr binary|source: starts the plugin's app through herdr (or starts herdr, whose startup hook starts
+# it) and waits until the app's status says running; source also shows the plugin log's reason when it does not
 start_plugin_via_herdr() {
   start_mode=$1
   ovis_wait=25
