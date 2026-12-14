@@ -67,6 +67,7 @@ test("reads Antigravity dialogs with a custom statusLine command, alone or stack
 
   expect(parseInteractivePrompt("agy", `${question}\n${customDot}\n`)?.question).toBe("Which file would you like to create?");
   expect(parseInteractivePrompt("agy", `${question}\n${customPipe}\n`)?.question).toBe("Which file would you like to create?");
+  expect(parseInteractivePrompt("agy", `${question}\nREADY  |  git\n`)?.question).toBe("Which file would you like to create?");
   // stack_with_default: true renders the built-in footer above the custom statusLine
   expect(parseInteractivePrompt("agy", `${question}\n${nativeFooter}\n${customDot}\n`)?.question).toBe("Which file would you like to create?");
 

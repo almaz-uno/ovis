@@ -79,7 +79,7 @@ const AGY_FOOTER_RE = /^(?:esc to cancel {2,}| {20,})(?:[a-z][\w-]* · )?[\p{L}\
 const AGY_SHELL_PROMPT_RE = /^(?:[\w.-]+@[\w.-]+:[^\s]*\s*[$#%](?:\s|$)|[\w.-]+@[\w.-]+\s+[^\s]+\s+[$#%](?:\s|$)|(?:PS\s+)?[A-Za-z]:\\[^>]*>(?:\s|$))/u;
 const AGY_TRANSCRIPT_ROW_RE = /^[✦●•■⎿](?:\s|$)/u;
 const AGY_DIAGNOSTIC_ROW_RE = /^(?:error|fatal|panic|warning|traceback|exception|zsh|bash|sh):/i;
-const AGY_CUSTOM_STATUS_SIGNAL_RE = /\S [·|│•] \S/u;
+const AGY_CUSTOM_STATUS_SIGNAL_RE = /\S +[·|│•] +\S/u;
 
 function isNativeAgyFooter(raw: string): boolean {
   const row = stripAgyFooterSuffixes(raw.replace(ANSI_RE, ""));

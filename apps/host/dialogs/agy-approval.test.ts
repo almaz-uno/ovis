@@ -301,6 +301,7 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
     for (const tail of [
       customDot,
       customPipe,
+      "READY  |  git",
       `${nativeFooter}\n${customDot}`,
       `${nativeFooter} ▇ 82%(3h)`,
     ]) {
