@@ -317,6 +317,9 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
       `${nativeFooter}\nuser@host:~$ echo a · b`,
       `${customDot}\nuser@host:~$`,
       "zsh: killed agy",
+      "Error: connection lost at 10%",
+      `${nativeFooter}\nError: connection lost at 10%`,
+      `${nativeFooter}\nError: connection lost · retrying`,
     ]) {
       const candidate = `${withoutFooter}\n${staleTail}\n`;
       expect(parseInteractivePrompt("agy", candidate)).toBeNull();

@@ -78,7 +78,8 @@ const AGY_WRITE_IN_HINT_RE = /\benter\s+Submit(?:\s+All)?\s*·\s*esc\s+Back\b/i;
 const AGY_FOOTER_RE = /^(?:esc to cancel {2,}| {20,})(?:[a-z][\w-]* · )?[\p{L}\p{N}][\p{L}\p{N} ._()+/-]* · [a-z-]+ *$/u;
 const AGY_SHELL_PROMPT_RE = /^(?:[\w.-]+@[\w.-]+:[^\s]*\s*[$#%](?:\s|$)|[\w.-]+@[\w.-]+\s+[^\s]+\s+[$#%](?:\s|$)|(?:PS\s+)?[A-Za-z]:\\[^>]*>(?:\s|$))/u;
 const AGY_TRANSCRIPT_ROW_RE = /^[✦●•■⎿](?:\s|$)/u;
-const AGY_CUSTOM_STATUS_SIGNAL_RE = /(?: [·|│•] |\d+(?:\.\d+)?%)/u;
+const AGY_DIAGNOSTIC_ROW_RE = /^(?:error|fatal|panic|warning|traceback|exception|zsh|bash|sh):/i;
+const AGY_CUSTOM_STATUS_SIGNAL_RE = /\S [·|│•] \S/u;
 
 function isNativeAgyFooter(raw: string): boolean {
   const row = stripAgyFooterSuffixes(raw.replace(ANSI_RE, ""));
@@ -95,7 +96,7 @@ function isCustomAgyStatusRow(raw: string): boolean {
   const row = raw.replace(ANSI_RE, "");
   if (/^(?: {2,}|\t)/.test(row)) return false;
   const trimmed = cleanLine(row);
-  if (!trimmed || isDivider(row) || PROMPT_LINE_RE.test(trimmed) || AGY_SHELL_PROMPT_RE.test(trimmed) || AGY_TRANSCRIPT_ROW_RE.test(trimmed)) {
+  if (!trimmed || isDivider(row) || PROMPT_LINE_RE.test(trimmed) || AGY_SHELL_PROMPT_RE.test(trimmed) || AGY_TRANSCRIPT_ROW_RE.test(trimmed) || AGY_DIAGNOSTIC_ROW_RE.test(trimmed)) {
     return false;
   }
   return AGY_CUSTOM_STATUS_SIGNAL_RE.test(trimmed);
