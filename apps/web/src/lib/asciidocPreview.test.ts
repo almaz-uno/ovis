@@ -287,3 +287,96 @@ describe("AsciiDoc viewer integration", () => {
     expect(knownPreview(sample, "markdown")).toBeUndefined();
   });
 });
+
+describe("CodeRabbit edge-case regressions", () => {
+  test("resolves relative image targets against :imagesdir: but leaves absolute/URL targets intact", () => {
+    const doc = [
+      ":imagesdir: assets/",
+      "",
+      "Inline image:icon.png[Icon] and https image:https://example.com/a.png[Remote].",
+      "",
+      "image::diagram.png[Diagram,320]",
+      "",
+      "image::/abs/pic.png[Abs]",
+    ].join("\n");
+    const blocks = parseAsciidoc(doc);
+    const p0 = blocks[0] as Extract<MarkdownBlock, { type: "paragraph" }>;
+    const inlineImgs = p0.lines[0]!.filter((n): n is Extract<InlineNode, { type: "image" }> => n.type === "image");
+    expect(inlineImgs.map((img) => img.src)).toEqual(["assets/icon.png", "https://example.com/a.png"]);
+    const p1 = blocks[1] as Extract<MarkdownBlock, { type: "paragraph" }>;
+    expect((p1.lines[0]![0] as Extract<InlineNode, { type: "image" }>).src).toBe("assets/diagram.png");
+    const p2 = blocks[2] as Extract<MarkdownBlock, { type: "paragraph" }>;
+    expect((p2.lines[0]![0] as Extract<InlineNode, { type: "image" }>).src).toBe("/abs/pic.png");
+  });
+
+  test("renders a bare URL as a single flat link and forbids nested links in explicit labels", () => {
+    const bare = parseAsciidocInline("Visit https://example.com/docs today.");
+    const bareLink = bare.find((n): n is Extract<InlineNode, { type: "link" }> => n.type === "link");
+    expect(bareLink).toEqual({
+      type: "link",
+      href: "https://example.com/docs",
+      children: [{ type: "text", value: "https://example.com/docs" }],
+    });
+
+    const explicit = parseAsciidocInline("https://example.com[*Bold* https://nested.example]");
+    const expLink = explicit[0] as Extract<InlineNode, { type: "link" }>;
+    expect(expLink.type).toBe("link");
+    expect(expLink.children.some((c) => c.type === "strong")).toBe(true);
+    expect(expLink.children.some((c) => c.type === "link")).toBe(false);
+  });
+
+  test("keeps wrapped continuation text in the last cell of a full table row", () => {
+    const doc = [
+      "[cols=\"1,2\"]",
+      "|===",
+      "| Name | First part",
+      "second part",
+      "| Next | Value",
+      "|===",
+    ].join("\n");
+    const tbl = parseAsciidoc(doc)[0] as Extract<MarkdownBlock, { type: "table" }>;
+    expect(tbl.header).toEqual([]);
+    expect(tbl.rows.map((r) => r.map(flatText))).toEqual([
+      ["Name", "First part second part"],
+      ["Next", "Value"],
+    ]);
+  });
+
+  test("keeps headerless tables in tbody with empty header, and preserves trailing empty cells", () => {
+    const doc = [
+      "|===",
+      "| Alice |",
+      "| Bob | Ready",
+      "|===",
+    ].join("\n");
+    const tbl = parseAsciidoc(doc)[0] as Extract<MarkdownBlock, { type: "table" }>;
+    expect(tbl.header).toEqual([]);
+    expect(tbl.rows.map((r) => r.map(flatText))).toEqual([
+      ["Alice", ""],
+      ["Bob", "Ready"],
+    ]);
+  });
+
+  test("preserves explicit starting number for numbered lists and [start=N] dot lists", () => {
+    const doc = [
+      "4. Step four",
+      "5. Step five",
+      "",
+      "[start=7]",
+      ". Seventh",
+      ". Eighth",
+      "",
+      "Next list:",
+      "",
+      ". Default first",
+      ". Default second",
+    ].join("\n");
+    const blocks = parseAsciidoc(doc);
+    const l1 = blocks[0] as Extract<MarkdownBlock, { type: "list" }>;
+    const l2 = blocks[1] as Extract<MarkdownBlock, { type: "list" }>;
+    const l3 = blocks[3] as Extract<MarkdownBlock, { type: "list" }>;
+    expect(l1.start).toBe(4);
+    expect(l2.start).toBe(7);
+    expect(l3.start).toBeUndefined();
+  });
+});

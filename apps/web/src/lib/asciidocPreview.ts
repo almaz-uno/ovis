@@ -1,5 +1,5 @@
 import type { InlineNode, ListBlock, ListItem, MarkdownBlock } from "../../../../packages/protocol/markdown.ts";
-import { trimUrl } from "../../../../packages/protocol/markdown.ts";
+import { LIST_NUMBER_LIMIT, trimUrl } from "../../../../packages/protocol/markdown.ts";
 import { markdownFileNode, safeMarkdownHref } from "../../../../packages/protocol/markdownLinks.ts";
 import { PREVIEW_ELEMENT_LIMIT, previewElements } from "./textPreview.ts";
 
@@ -54,6 +54,7 @@ interface PendingMeta {
   noHeaderOption: boolean;
   quoteAuthor: string | null;
   quoteSource: string | null;
+  start: number | null;
 }
 
 const EMPTY_META = (): PendingMeta => ({
@@ -66,6 +67,7 @@ const EMPTY_META = (): PendingMeta => ({
   noHeaderOption: false,
   quoteAuthor: null,
   quoteSource: null,
+  start: null,
 });
 
 function hasMeta(meta: PendingMeta): boolean {
@@ -141,7 +143,10 @@ function applyBlockAttrLine(meta: PendingMeta, inner: string): void {
       const k = part.slice(0, eq).trim().toLowerCase();
       const v = part.slice(eq + 1).trim();
       if (k === "cols") meta.cols = parseColsCount(v);
-      else if (k === "options" || k === "opts") {
+      else if (k === "start") {
+        const n = Number(v.replace(/^["']|["']$/g, ""));
+        if (Number.isInteger(n) && n >= 1 && n <= LIST_NUMBER_LIMIT) meta.start = n;
+      } else if (k === "options" || k === "opts") {
         const opts = v.split(",").map((x) => x.trim().toLowerCase());
         if (opts.includes("header")) meta.hasHeaderOption = true;
         if (opts.includes("noheader")) meta.noHeaderOption = true;
@@ -171,11 +176,27 @@ function applyBlockAttrLine(meta: PendingMeta, inner: string): void {
   }
 }
 
-function makeLinkNode(target: string, labelText: string | null, attrs: Map<string, string>, depth: number): InlineNode {
+function resolveImageTarget(rawTarget: string, attrs: Map<string, string>): string {
+  const src = expandAttrs(rawTarget.trim(), attrs);
+  const dir = (attrs.get("imagesdir") ?? "").trim();
+  if (!dir || !src) return src;
+  // Relative target only: skip absolute paths, Windows drives, protocol-relative, and scheme URIs
+  if (/^(?:\/|[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.-]*:)/.test(src)) return src;
+  return `${dir.replace(/\/+$/, "")}/${src.replace(/^\/+/, "")}`;
+}
+
+function makeLinkNode(
+  target: string,
+  labelText: string | null,
+  attrs: Map<string, string>,
+  depth: number,
+  fallbackDisplay?: string,
+): InlineNode {
   const resolved = expandAttrs(target.trim(), attrs);
-  const label = labelText !== null && labelText.trim() !== ""
-    ? parseAsciidocInline(labelText.trim(), attrs, depth + 1)
-    : [{ type: "text" as const, value: resolved }];
+  const trimmedLabel = labelText !== null ? labelText.trim() : "";
+  const label: InlineNode[] = trimmedLabel !== ""
+    ? parseAsciidocInline(trimmedLabel, attrs, depth + 1, false)
+    : [{ type: "text" as const, value: fallbackDisplay ?? resolved }];
 
   const safe = safeMarkdownHref(resolved);
   if (safe !== null) return { type: "link", href: safe, children: label };
@@ -183,7 +204,7 @@ function makeLinkNode(target: string, labelText: string | null, attrs: Map<strin
   const fileNode = markdownFileNode(resolved, label);
   if (fileNode !== null) return fileNode;
 
-  return label.length === 1 ? label[0]! : { type: "text", value: labelText?.trim() || resolved };
+  return label.length === 1 ? label[0]! : { type: "text", value: trimmedLabel || fallbackDisplay || resolved };
 }
 
 function parseImageWidth(attrList: string): { alt: string; width?: number } {
@@ -203,7 +224,7 @@ function parseImageWidth(attrList: string): { alt: string; width?: number } {
 
 const MAX_INLINE_DEPTH = 10;
 
-export function parseAsciidocInline(raw: string, attrs: Map<string, string> = new Map(), depth = 0): InlineNode[] {
+export function parseAsciidocInline(raw: string, attrs: Map<string, string> = new Map(), depth = 0, allowLinks = true): InlineNode[] {
   const text = expandAttrs(raw, attrs);
   if (!text) return [];
   if (depth >= MAX_INLINE_DEPTH) return [{ type: "text", value: text }];
@@ -243,7 +264,7 @@ export function parseAsciidocInline(raw: string, attrs: Map<string, string> = ne
       const m = /^image:([^\s[\]]+)\[([^\]]*)\]/.exec(text.slice(i));
       if (m !== null) {
         flush();
-        const src = expandAttrs(m[1]!, attrs);
+        const src = resolveImageTarget(m[1]!, attrs);
         const { alt, width } = parseImageWidth(m[2]!);
         const fallback: InlineNode[] = [{ type: "text", value: alt || src }];
         nodes.push({ type: "image", src, alt, fallback, ...(width !== undefined ? { width } : {}) });
@@ -253,7 +274,7 @@ export function parseAsciidocInline(raw: string, attrs: Map<string, string> = ne
     }
 
     // link:target[label] or mailto:addr[label] or xref:target[label]
-    if (text.startsWith("link:", i) || text.startsWith("xref:", i) || text.startsWith("mailto:", i)) {
+    if (allowLinks && (text.startsWith("link:", i) || text.startsWith("xref:", i) || text.startsWith("mailto:", i))) {
       const m = /^(link|xref|mailto):([^\s[\]]+)\[([^\]]*)\]/.exec(text.slice(i));
       if (m !== null) {
         flush();
@@ -261,19 +282,20 @@ export function parseAsciidocInline(raw: string, attrs: Map<string, string> = ne
         const rawTarget = m[2]!;
         const rawLabel = m[3]!;
         if (kind === "mailto") {
-          nodes.push(makeLinkNode(`mailto:${rawTarget}`, rawLabel || rawTarget, attrs, depth));
+          const labelPart = splitAttrArgs(rawLabel)[0] ?? "";
+          nodes.push(makeLinkNode(`mailto:${rawTarget}`, labelPart || null, attrs, depth, rawTarget));
         } else if (kind === "xref") {
           const filePart = rawTarget.split("#")[0]!;
           if (/\.[a-z0-9]+$/i.test(filePart)) {
-            nodes.push(makeLinkNode(filePart, rawLabel || rawTarget, attrs, depth));
+            nodes.push(makeLinkNode(filePart, rawLabel.trim() ? rawLabel : null, attrs, depth, rawTarget));
           } else {
             const display = rawLabel.trim() || rawTarget.replace(/^#/, "");
-            nodes.push(...parseAsciidocInline(display, attrs, depth + 1));
+            nodes.push(...parseAsciidocInline(display, attrs, depth + 1, allowLinks));
           }
         } else {
           // Strip window/role attributes from link label (e.g. `Label,window=_blank`)
           const labelPart = splitAttrArgs(rawLabel)[0] ?? "";
-          nodes.push(makeLinkNode(rawTarget, labelPart || rawTarget, attrs, depth));
+          nodes.push(makeLinkNode(rawTarget, labelPart || null, attrs, depth));
         }
         i += m[0].length;
         continue;
@@ -288,20 +310,20 @@ export function parseAsciidocInline(raw: string, attrs: Map<string, string> = ne
         const comma = inner.indexOf(",");
         const display = (comma !== -1 ? inner.slice(comma + 1) : inner).trim();
         flush();
-        nodes.push(...parseAsciidocInline(display, attrs, depth + 1));
+        nodes.push(...parseAsciidocInline(display, attrs, depth + 1, allowLinks));
         i = end + 2;
         continue;
       }
     }
 
     // URL with optional [label]: https://example.com[My Link] or bare https://example.com
-    if (text.startsWith("https://", i) || text.startsWith("http://", i)) {
+    if (allowLinks && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
       const mBracket = /^(https?:\/\/[^\s[\]<>]+)\[([^\]]*)\]/.exec(text.slice(i));
       if (mBracket !== null) {
         flush();
         const url = mBracket[1]!;
         const labelPart = splitAttrArgs(mBracket[2]!)[0] ?? "";
-        nodes.push(makeLinkNode(url, labelPart || url, attrs, depth));
+        nodes.push(makeLinkNode(url, labelPart || null, attrs, depth));
         i += mBracket[0].length;
         continue;
       }
@@ -310,7 +332,7 @@ export function parseAsciidocInline(raw: string, attrs: Map<string, string> = ne
         const cleanUrl = trimUrl(mBare[0]);
         if (cleanUrl.length > 8) {
           flush();
-          nodes.push(makeLinkNode(cleanUrl, cleanUrl, attrs, depth));
+          nodes.push(makeLinkNode(cleanUrl, null, attrs, depth));
           i += cleanUrl.length;
           continue;
         }
@@ -471,7 +493,6 @@ function parseTableBlock(
   const cells: string[] = [];
   const rowBreaks = new Set<number>();
   let currentCell: string | null = null;
-  let lineHasCell = false;
 
   const commitCell = () => {
     if (currentCell !== null) {
@@ -504,7 +525,6 @@ function parseTableBlock(
           currentCell = parts[k]!;
         }
       }
-      lineHasCell = true;
       if (cols === null && parts.length > 1) {
         cols = parts.length;
       }
@@ -521,11 +541,6 @@ function parseTableBlock(
         commitCell();
         currentCell = parts[k]!;
       }
-    }
-    // If every line is a full multi-cell row (`| a | b | c`) and cols matches, commit row cleanly
-    if (lineHasCell && cols !== null && parts.length === cols) {
-      commitCell();
-      rowBreaks.add(cells.length);
     }
   }
   commitCell();
@@ -547,8 +562,8 @@ function parseTableBlock(
     allRows.push(slice.map((cellText) => parseAsciidocInline(cellText.replace(/\s*\n\s*/g, " "), attrs)));
   }
 
-  const useHeader = !noHeader && (explicitHeader || allRows.length > 1);
-  const header = useHeader ? allRows[0]! : Array.from({ length: width }, () => []);
+  const useHeader = !noHeader && explicitHeader;
+  const header = useHeader ? allRows[0]! : [];
   const rows = useHeader ? allRows.slice(1) : allRows;
   return { block: { type: "table", header, rows }, next };
 }
@@ -581,10 +596,6 @@ function splitTableLine(line: string): string[] {
     cur += ch;
   }
   cells.push(cur);
-  // Drop trailing empty cell caused by optional closing `|` at end of line when it looks like `| a | b |`
-  if (cells.length > 1 && cells[cells.length - 1]!.trim() === "" && trimmed.endsWith("|")) {
-    cells.pop();
-  }
   return cells;
 }
 
@@ -592,6 +603,7 @@ interface ParsedListItemLine {
   ordered: boolean;
   depth: number;
   checked?: boolean;
+  start?: number;
   text: string;
 }
 
@@ -615,7 +627,13 @@ function matchListLine(line: string): ParsedListItemLine | null {
   }
   const num = /^\s*(\d+)\.\s+(.*)$/.exec(line);
   if (num !== null) {
-    return { ordered: true, depth: 1, text: num[2]! };
+    const start = Number(num[1]);
+    return {
+      ordered: true,
+      depth: 1,
+      text: num[2]!,
+      ...(Number.isInteger(start) && start >= 1 && start <= LIST_NUMBER_LIMIT ? { start } : {}),
+    };
   }
   return null;
 }
@@ -633,8 +651,10 @@ function parseListBlock(
   attrs: Map<string, string>,
   minDepth: number,
   ordered: boolean,
+  explicitStart?: number,
 ): { block: ListBlock; next: number } {
   const items: ListItem[] = [];
+  let firstItemStart: number | undefined;
   let i = startIdx;
 
   while (i < lines.length) {
@@ -665,6 +685,10 @@ function parseListBlock(
       }
       i = nested.next;
       continue;
+    }
+
+    if (ordered && items.length === 0 && m.start !== undefined) {
+      firstItemStart = m.start;
     }
 
     // Consume item text + wrapped continuation lines
@@ -702,7 +726,16 @@ function parseListBlock(
     items.push(item);
   }
 
-  return { block: { type: "list", ordered, items }, next: i };
+  const start = ordered ? (explicitStart ?? firstItemStart) : undefined;
+  return {
+    block: {
+      type: "list",
+      ordered,
+      ...(start !== undefined && start !== 1 ? { start } : {}),
+      items,
+    },
+    next: i,
+  };
 }
 
 function makeTitleBlock(title: string, attrs: Map<string, string>): MarkdownBlock {
@@ -830,7 +863,7 @@ function parseSingleBlock(
   const img = /^image::([^\s[\]]+)\[([^\]]*)\]\s*$/.exec(trimmed);
   if (img !== null) {
     if (meta.title) out.push(makeTitleBlock(meta.title, attrs));
-    const src = expandAttrs(img[1]!, attrs);
+    const src = resolveImageTarget(img[1]!, attrs);
     const { alt, width } = parseImageWidth(img[2]!);
     const fallback: InlineNode[] = [{ type: "text", value: alt || src }];
     out.push({
@@ -922,7 +955,7 @@ function parseSingleBlock(
   const listStart = matchListLine(line);
   if (listStart !== null) {
     if (meta.title) out.push(makeTitleBlock(meta.title, attrs));
-    const parsed = parseListBlock(lines, i, attrs, listStart.depth, listStart.ordered);
+    const parsed = parseListBlock(lines, i, attrs, listStart.depth, listStart.ordered, meta.start ?? undefined);
     out.push(parsed.block);
     return { blocks: out, next: parsed.next };
   }
