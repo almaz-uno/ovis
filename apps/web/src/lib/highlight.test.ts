@@ -66,6 +66,10 @@ describe("languageForPath", () => {
     expect(languageForPath("/r/Dockerfile.md")).toBe("markdown");
     expect(languageForPath("/r/Dockerfile.dev")).toBe("dockerfile");
   });
+  it("recognizes AsciiDoc extensions ignoring case", () => {
+    expect(languageForPath("/r/notes.adoc")).toBe("asciidoc");
+    expect(languageForPath("/r/GUIDE.ASCIIDOC")).toBe("asciidoc");
+  });
   it("has no language for plain-text files", () => {
     for (const name of ["a.txt", "a.text"]) expect(languageForPath(`/r/${name}`)).toBeNull();
   });

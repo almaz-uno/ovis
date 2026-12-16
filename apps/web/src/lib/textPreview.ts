@@ -3,7 +3,7 @@ import type { InlineNode, MarkdownBlock } from "../../../../packages/protocol/ma
 export type TextViewMode = "preview" | "code";
 
 export function hasPreview(language: string | null): boolean {
-  return language === "markdown";
+  return language === "markdown" || language === "asciidoc";
 }
 
 /**

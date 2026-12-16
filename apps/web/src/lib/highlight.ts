@@ -121,6 +121,7 @@ export function languageForPath(path: string): string | null {
   const { stem, extension } = pathParts(path.toLowerCase());
   const name = stem + extension;
   if (name.endsWith(".md") || name.endsWith(".markdown")) return "markdown";
+  if (name.endsWith(".adoc") || name.endsWith(".asciidoc")) return "asciidoc";
   if (name === "dockerfile" || name.startsWith("dockerfile.") || name.endsWith(".dockerfile") || name === "containerfile") return "dockerfile";
   if (name === "cmakelists.txt") return "cmake";
   if (name === "nginx.conf") return "nginx";

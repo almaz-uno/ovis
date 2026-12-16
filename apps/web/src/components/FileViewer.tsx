@@ -38,7 +38,7 @@ import { nativeModalOver } from "../lib/useFocusTrap.ts";
 import { useAppWindow } from "../lib/install.ts";
 import { fileFromResponse, FileSaveTooLargeError, fileSaveRoute, pcFile, SAVE_MAX_BYTES, saveInApp, shareFile } from "../lib/saveImage.ts";
 import type { MarkdownBlock } from "../../../../packages/protocol/markdown.ts";
-import { knownPreview, parsePreviewOffThread } from "../lib/markdownPreview.ts";
+import { knownPreview, parsePreviewOffThread, type PreviewFormat } from "../lib/markdownPreview.ts";
 import { outlineOf } from "../lib/markdownOutline.ts";
 import { hasPreview, type TextViewMode } from "../lib/textPreview.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
@@ -61,23 +61,23 @@ const NO_PREVIEW: Preview = { status: "none" };
 const PENDING_PREVIEW: Preview = { status: "pending" };
 const FAILED_PREVIEW: Preview = { status: "failed" };
 
-function useMarkdownPreview(text: string | null): Preview {
+function useMarkdownPreview(text: string | null, format: PreviewFormat = "markdown"): Preview {
   const known = useMemo((): Preview | null => {
     if (text === null) return NO_PREVIEW;
-    const blocks = knownPreview(text);
+    const blocks = knownPreview(text, format);
     if (blocks === undefined) return null;
     return blocks === null ? FAILED_PREVIEW : { status: "ready", blocks };
-  }, [text]);
-  const [answer, setAnswer] = useState<{ text: string; blocks: MarkdownBlock[] | null } | null>(null);
+  }, [text, format]);
+  const [answer, setAnswer] = useState<{ text: string; format: PreviewFormat; blocks: MarkdownBlock[] | null } | null>(null);
   useEffect(() => {
     if (known !== null || text === null) return;
     let live = true;
-    const job = parsePreviewOffThread(text);
-    void job.promise.then((blocks) => { if (live) setAnswer({ text, blocks }); });
+    const job = parsePreviewOffThread(text, format);
+    void job.promise.then((blocks) => { if (live) setAnswer({ text, format, blocks }); });
     return () => { live = false; job.cancel(); };
-  }, [known, text]);
+  }, [known, text, format]);
   if (known !== null) return known;
-  if (answer === null || answer.text !== text) return PENDING_PREVIEW;
+  if (answer === null || answer.text !== text || answer.format !== format) return PENDING_PREVIEW;
   return answer.blocks === null ? FAILED_PREVIEW : { status: "ready", blocks: answer.blocks };
 }
 
@@ -442,7 +442,8 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   </div>;
   const textFile = info?.kind === "text";
   const language = languageForPath(info?.path ?? target.path);
-  const preview = useMarkdownPreview(textFile && loaded !== null && mode === "preview" && hasPreview(language) ? loaded.text : null);
+  const previewFormat: PreviewFormat = language === "asciidoc" ? "asciidoc" : "markdown";
+  const preview = useMarkdownPreview(textFile && loaded !== null && mode === "preview" && hasPreview(language) ? loaded.text : null, previewFormat);
   const previewRefused = preview.status === "failed";
   const previewable = hasPreview(language) && !previewRefused;
   const view = previewable && mode === "preview" ? "markdown" : "code";
@@ -505,7 +506,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const canEdit = editable && settings.editTextFiles && !page && paneId !== null && textFile && (!htmlPage || source) && info.size <= MAX_EDITABLE_TEXT_BYTES;
   const draftWaits = canEdit && hasDraft(machineId, info.path);
   useEffect(() => { if (draftWaits) setEditing(true); }, [draftWaits]);
-  const markdown = info?.kind === "text" && /\.(?:md|markdown)$/i.test(info.name);
+  const markdown = info?.kind === "text" && /\.(?:md|markdown|adoc|asciidoc)$/i.test(info.name);
   const previewUrl = readerHref(machineId, shownPath + (target.line === null ? "" : `#L${target.line}`));
   const imagePreview = useCallback((src: string) => markdownImagePreview(
     src, shownPath, (target) => fetchFileInfo(target, paneId), (target, download) => fileUrl(target, paneId, download),
