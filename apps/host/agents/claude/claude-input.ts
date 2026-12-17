@@ -376,7 +376,30 @@ export function viewportShowsLive(scrollBefore: { offset_from_bottom: number } |
   const atBottom = scrollBefore !== null && scrollAfter !== null
     ? scrollBefore.offset_from_bottom === 0 && scrollAfter.offset_from_bottom === 0
     : scrollBefore === null && scrollAfter === null && sameBottom(screenLines(colors).split("\n"), screenLines(live).split("\n"), from);
-  return atBottom && live === before;
+  if (!atBottom) return false;
+  if (live === before) return true;
+  return from !== undefined && from !== null && sameBottom(screenLines(before).split("\n"), screenLines(live).split("\n"), from);
+}
+
+/** Whether two plain screen reads have identical Claude input box and footer rows (from `from` rows above the bottom). */
+export function samePlainBottom(a: string, b: string, from: number | null): boolean {
+  if (a === b) return true;
+  if (from === null || from <= 0) return false;
+  const la = screenLines(a).split("\n"), lb = screenLines(b).split("\n");
+  return la.length >= from && lb.length >= from && la.slice(-from).join("\n") === lb.slice(-from).join("\n");
+}
+
+/** Whether two ANSI screen reads have identical colors and text from `from` rows above the bottom down. */
+export function sameAnsiBottom(a: string, b: string, from: number | null): boolean {
+  if (a === b) return true;
+  if (from === null || from <= 0) return false;
+  const trim = (s: string): string[] => {
+    const rows = s.split(/\r?\n/).map((line) => line.trimEnd());
+    while (rows.length > 0 && rows.at(-1)!.replace(ANSI_RE, "").trim() === "") rows.pop();
+    return rows;
+  };
+  const la = trim(a), lb = trim(b);
+  return la.length >= from && lb.length >= from && la.slice(-from).join("\n") === lb.slice(-from).join("\n");
 }
 
 function sameBottom(colors: string[], live: string[], from?: number | null): boolean {

@@ -25,7 +25,7 @@ import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -352,9 +352,10 @@ export async function claudeBoxReads(paneId: string): Promise<[string, string | 
   // the colored and the plain reads lay out the rows above the box apart (#4321): its colors count from its top rule
   // down, and only if a colored read taken last, after the live one, is the same, colors included: a suggestion
   // accepted with Tab keeps its words and changes only its colors
-  if (!viewportShowsLive(scrollBefore, scrollAfter, colors, before, live, claudeBoxRows(live))) return [live, null];
+  const boxRows = claudeBoxRows(live);
+  if (!viewportShowsLive(scrollBefore, scrollAfter, colors, before, live, boxRows)) return [live, null];
   const colorsAfter = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
-  return [live, colorsAfter === colors ? colors : null];
+  return [live, sameAnsiBottom(colorsAfter, colors, boxRows) ? colors : null];
 }
 
 /**
@@ -471,7 +472,8 @@ const protectiveSpaceTrimmed = (pasted: string): string | undefined =>
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-  if (screen !== before || maskedPrompt(screen, cols) || registry.waits("claude", screen)) return false;
+  const boxStable = screen === before || samePlainBottom(before, screen, claudeBoxRows(screen));
+  if (!boxStable || maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return false;
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const trimmedPasted = pasted !== undefined ? protectiveSpaceTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);

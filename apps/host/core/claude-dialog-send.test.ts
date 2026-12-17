@@ -467,3 +467,34 @@ it.skipIf(!linux).each(["wrapped", "edited"] as const)(
     expect(typed().map(call => call.method)).toEqual(mode === "wrapped" ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
   },
 );
+
+it.skipIf(!linux).each(["spinner-tick", "box-edited"] as const)(
+  "keeps Enter allowed when only Claude's working spinner ticks above the box, while refusing edits inside it (%s) (#7009)", async mode => {
+    const text = "follow up during work";
+    record("idle");
+    await foregroundChoice("w:p1");
+    const spinners = [
+      "✢ Discombobulating… (22s · ↓ 321 tokens)",
+      "✳ Discombobulating… (23s · ↓ 330 tokens)",
+      "✶ Discombobulating… (24s · ↓ 340 tokens)",
+      "✻ Discombobulating… (25s · ↓ 352 tokens)",
+      "✽ Discombobulating… (26s · ↓ 360 tokens)",
+    ];
+    let tick = 0;
+    let pasted = false;
+    const render = (body: string) => [spinners[tick % spinners.length]!, RULE, body, RULE, "  model · auto mode on"].join("\n");
+    screen = render("❯ ");
+    onCall = call => {
+      if (call.method === "pane.send_text") {
+        pasted = true;
+        screen = render("❯ " + text);
+      } else if (call.method === "pane.read" && pasted) {
+        tick++;
+        screen = render(mode === "box-edited" && tick >= 2 ? "❯ " + text + "!" : "❯ " + text);
+      }
+    };
+    if (mode === "spinner-tick") await submit()("w:p1", text, text, Date.now());
+    else await expect(submit()("w:p1", text, text, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+    expect(typed().map(call => call.method)).toEqual(mode === "spinner-tick" ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+  },
+);
